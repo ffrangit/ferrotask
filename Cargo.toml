@@ -9,8 +9,12 @@ license = "MIT"
 version = "0.1.0"
 
 [workspace.dependencies]
+anyhow = "1"
+iced = { version = "0.14.0", default-features = false, features = ["wgpu", "thread-pool", "advanced"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "user"] }
 thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
 windows = { version = "0.101.0", default-features = false, features = ["UI_ViewManagement"] }
 
 [workspace.lints.rust]
