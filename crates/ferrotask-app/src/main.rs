@@ -15,6 +15,15 @@ use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    if std::env::var_os("WGPU_BACKEND").is_none() {
+        std::process::Command::new(std::env::current_exe()?)
+            .env("WGPU_BACKEND", "dx12")
+            .args(std::env::args_os().skip(1))
+            .spawn()?;
+        return Ok(());
+    }
+
     let filter = EnvFilter::builder()
         .with_default_directive(tracing::Level::INFO.into())
         .from_env_lossy();
@@ -23,6 +32,7 @@ fn main() -> anyhow::Result<()> {
         .try_init()
         .map_err(anyhow::Error::from_boxed)?;
 
+    tracing::info!("Iniciando ferrotask");
     iced::application(
         || App::new(&WindowsAppearanceProvider::new()),
         App::update,
