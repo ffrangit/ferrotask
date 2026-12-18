@@ -1,9 +1,4 @@
-use ferrotask_core as _;
+mod cpu;
+mod provider;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_name_matches_package() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "ferrotask-windows");
-    }
-}
+pub use provider::SysinfoProvider;
