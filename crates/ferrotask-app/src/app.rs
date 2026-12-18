@@ -215,7 +215,7 @@ mod tests {
                 name: (*name).into(),
                 exe_path: None,
                 cpu_percent: 1.0,
-                memory_bytes: 4,
+                memory_bytes: Some(4),
                 user: None,
             })
             .collect();

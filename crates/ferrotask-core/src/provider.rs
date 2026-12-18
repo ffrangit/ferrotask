@@ -57,7 +57,7 @@ mod tests {
                 name: "editor.exe".into(),
                 exe_path: Some(r"C:\Tools\editor.exe".into()),
                 cpu_percent: 5.0,
-                memory_bytes: 1024,
+                memory_bytes: Some(1024),
                 user: Some("Ana".into()),
             }],
             cpu_percent: 25.0,

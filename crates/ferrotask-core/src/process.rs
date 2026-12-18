@@ -7,6 +7,6 @@ pub struct ProcessInfo {
     pub name: String,
     pub exe_path: Option<PathBuf>,
     pub cpu_percent: f32,
-    pub memory_bytes: u64,
+    pub memory_bytes: Option<u64>,
     pub user: Option<String>,
 }

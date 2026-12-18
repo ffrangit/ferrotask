@@ -22,7 +22,7 @@ pub struct ProcessGroup {
     pub display_name: String,
     pub processes: Vec<ProcessInfo>,
     pub cpu_percent: f32,
-    pub memory_bytes: u64,
+    pub memory_bytes: Option<u64>,
 }
 
 impl ProcessGroup {
@@ -66,12 +66,15 @@ pub fn group_processes(processes: &[ProcessInfo]) -> Vec<ProcessGroup> {
             continue;
         };
         let mut cpu = 0.0_f64;
-        let mut memory_bytes = 0_u64;
+        let mut memory_bytes = None;
         for process in &members {
             if process.cpu_percent.is_finite() {
                 cpu += f64::from(process.cpu_percent);
             }
-            memory_bytes = memory_bytes.saturating_add(process.memory_bytes);
+            if let Some(bytes) = process.memory_bytes {
+                let total = memory_bytes.get_or_insert(0_u64);
+                *total = total.saturating_add(bytes);
+            }
         }
         #[expect(clippy::cast_possible_truncation)]
         let cpu_percent = cpu.clamp(0.0, 100.0) as f32;
@@ -98,7 +101,7 @@ mod tests {
             name: name.into(),
             exe_path: path.map(Into::into),
             cpu_percent: 0.0,
-            memory_bytes: 0,
+            memory_bytes: None,
             user: None,
         }
     }
@@ -215,15 +218,40 @@ mod tests {
         assert!((group.cpu_percent - 12.5).abs() < f32::EPSILON);
     }
 
+    fn group_memory(values: &[Option<u64>]) -> Option<u64> {
+        let processes: Vec<_> = (1..)
+            .zip(values)
+            .map(|(pid, &memory_bytes)| ProcessInfo {
+                memory_bytes,
+                ..process(pid, "app", None)
+            })
+            .collect();
+        only_group(&processes).memory_bytes
+    }
+
+    #[test]
+    fn memory_is_unavailable_when_no_process_reports_it() {
+        assert_eq!(group_memory(&[None, None]), None);
+    }
+
+    #[test]
+    fn sums_only_reported_memory() {
+        assert_eq!(group_memory(&[Some(40), None, Some(2)]), Some(42));
+    }
+
+    #[test]
+    fn preserves_a_single_measurement_including_zero() {
+        assert_eq!(group_memory(&[Some(42)]), Some(42));
+        assert_eq!(group_memory(&[None, Some(0), None]), Some(0));
+    }
+
     #[test]
     fn sums_memory_with_saturation() {
-        for (bytes, expected) in [(40, 42), (u64::MAX, u64::MAX)] {
-            let mut first = process(1, "app", None);
-            first.memory_bytes = bytes;
-            let mut second = process(2, "app", None);
-            second.memory_bytes = 2;
-            assert_eq!(only_group(&[first, second]).memory_bytes, expected);
-        }
+        assert_eq!(group_memory(&[Some(u64::MAX), None]), Some(u64::MAX));
+        assert_eq!(
+            group_memory(&[Some(u64::MAX), None, Some(2)]),
+            Some(u64::MAX)
+        );
     }
 
     #[test]

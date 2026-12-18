@@ -16,7 +16,11 @@ pub fn gigabytes(bytes: u64) -> String {
     scaled(bytes, GB)
 }
 
-pub fn bytes(value: u64) -> String {
+pub fn memory(value: Option<u64>) -> String {
+    value.map_or_else(|| "N/D".into(), bytes)
+}
+
+fn bytes(value: u64) -> String {
     let (unit, suffix) = match value {
         TB.. => (TB, "TB"),
         GB.. => (GB, "GB"),
@@ -30,6 +34,14 @@ pub fn bytes(value: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_memory_is_distinct_from_zero_bytes() {
+        assert_eq!(memory(None), "N/D");
+        assert_eq!(memory(Some(0)), "0 B");
+        assert_eq!(memory(Some(1536)), "1,5 KB");
+        assert_eq!(memory(Some(u64::MAX)), bytes(u64::MAX));
+    }
 
     #[test]
     fn rounds_to_one_decimal() {

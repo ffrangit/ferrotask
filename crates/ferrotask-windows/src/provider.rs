@@ -27,6 +27,10 @@ impl SysinfoProvider {
     }
 }
 
+fn memory_from_raw(raw: u64) -> Option<u64> {
+    (raw != 0).then_some(raw)
+}
+
 fn refresh(system: &mut System) {
     system.refresh_cpu_usage();
     system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
@@ -56,6 +60,7 @@ impl SystemProvider for SysinfoProvider {
             .system
             .processes()
             .iter()
+            .filter(|(pid, _)| pid.as_u32() != 0)
             .map(|(pid, process)| ProcessInfo {
                 pid: Pid::from(pid.as_u32()),
                 name: process.name().to_string_lossy().into_owned(),
@@ -64,7 +69,7 @@ impl SystemProvider for SysinfoProvider {
                     .filter(|path| !path.as_os_str().is_empty())
                     .map(Path::to_path_buf),
                 cpu_percent: normalize_cpu_percent(process.cpu_usage(), self.logical_cores),
-                memory_bytes: process.memory(),
+                memory_bytes: memory_from_raw(process.memory()),
                 user: process
                     .user_id()
                     .and_then(|id| self.users.as_ref()?.get_user_by_id(id))
@@ -81,18 +86,34 @@ impl SystemProvider for SysinfoProvider {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
-    use super::{Pid, ProviderError, SysinfoProvider, SystemProvider};
-    use ferrotask_core::{ProcessGroup, group_processes};
+    use super::memory_from_raw;
 
     #[test]
-    fn snapshot_includes_current_process_and_valid_metrics() -> Result<(), ProviderError> {
+    fn raw_memory_is_unavailable_only_for_zero() {
+        assert_eq!(memory_from_raw(0), None);
+        assert_eq!(memory_from_raw(1), Some(1));
+        assert_eq!(memory_from_raw(u64::MAX), Some(u64::MAX));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn snapshot_includes_current_process_and_valid_metrics() -> Result<(), super::ProviderError> {
+        use super::{Pid, SysinfoProvider, SystemProvider};
+        use ferrotask_core::{ProcessGroup, group_processes};
+
         let mut provider: Box<dyn SystemProvider> = Box::new(SysinfoProvider::new()?);
         let snapshot = provider.snapshot()?;
         let current_pid = Pid::from(std::process::id());
 
         assert_ne!(snapshot.processes.len(), 0);
+        assert!(
+            snapshot
+                .processes
+                .iter()
+                .all(|process| process.pid.as_u32() != 0)
+        );
         assert!(snapshot.memory_total > 0);
         assert!(snapshot.memory_used <= snapshot.memory_total);
         let current = snapshot
@@ -100,6 +121,7 @@ mod tests {
             .iter()
             .find(|process| process.pid == current_pid)
             .expect("Falta el proceso de prueba");
+        assert!(current.memory_bytes.is_some_and(|bytes| bytes > 0));
         let reported = current
             .exe_path
             .as_deref()

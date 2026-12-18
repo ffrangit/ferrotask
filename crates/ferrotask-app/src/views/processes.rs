@@ -119,7 +119,7 @@ fn child_row(process: &ProcessInfo) -> Element<'_, Message> {
     .into()
 }
 
-fn cells(title: Element<'_, Message>, cpu: f32, memory: u64) -> Element<'_, Message> {
+fn cells(title: Element<'_, Message>, cpu: f32, memory: Option<u64>) -> Element<'_, Message> {
     let metric = |value: String, width: u32| {
         container(text(value).size(14))
             .width(width)
@@ -132,7 +132,7 @@ fn cells(title: Element<'_, Message>, cpu: f32, memory: u64) -> Element<'_, Mess
             .clip(true)
             .padding(padding::left(12)),
         metric(format::percent(cpu), CPU_WIDTH),
-        metric(format::bytes(memory), MEMORY_WIDTH),
+        metric(format::memory(memory), MEMORY_WIDTH),
     ]
     .height(36)
     .align_y(Center)
