@@ -1,8 +1,13 @@
+use crate::sort::{SortColumn, SortState, sort_groups};
 use crate::{sampling::Control, theme, views};
-use ferrotask_core::{Appearance, AppearanceProvider, SystemSnapshot, WatchGuard};
+use ferrotask_core::{
+    Appearance, AppearanceProvider, GroupKey, ProcessGroup, SystemSnapshot, WatchGuard,
+    group_processes,
+};
 use iced::futures::channel::mpsc;
 use iced::widget::{column, container};
 use iced::{Element, Fill, Subscription, Task, Theme, window};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -20,6 +25,27 @@ pub enum Message {
     Unavailable,
     CheckWindow(window::Id),
     Minimized(Option<bool>),
+    Toggle(GroupKey),
+    Sort(SortColumn),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Totals {
+    pub cpu_percent: f32,
+    pub memory_percent: f32,
+    pub memory_used: u64,
+    pub memory_total: u64,
+}
+
+impl From<&SystemSnapshot> for Totals {
+    fn from(snapshot: &SystemSnapshot) -> Self {
+        Self {
+            cpu_percent: snapshot.cpu_percent,
+            memory_percent: snapshot.memory_percent(),
+            memory_used: snapshot.memory_used,
+            memory_total: snapshot.memory_total,
+        }
+    }
 }
 
 pub struct App {
@@ -28,7 +54,10 @@ pub struct App {
     _watch: Option<WatchGuard>,
     control: Option<Control>,
     minimized: bool,
-    snapshot: Option<SystemSnapshot>,
+    totals: Option<Totals>,
+    groups: Vec<ProcessGroup>,
+    expanded: HashSet<GroupKey>,
+    sort: SortState,
     unavailable: bool,
 }
 
@@ -40,7 +69,10 @@ impl Default for App {
             _watch: None,
             control: None,
             minimized: false,
-            snapshot: None,
+            totals: None,
+            groups: Vec::new(),
+            expanded: HashSet::new(),
+            sort: SortState::default(),
             unavailable: false,
         }
     }
@@ -85,13 +117,35 @@ impl App {
                 }
             }
             Message::Minimized(_) => (),
-            Message::Sample(snapshot) => {
-                self.snapshot = Some(snapshot);
-                self.unavailable = false;
+            Message::Sample(snapshot) => self.apply_sample(&snapshot),
+            Message::Toggle(key) => {
+                if !self.expanded.remove(&key) {
+                    self.expanded.insert(key);
+                }
+            }
+            Message::Sort(column) => {
+                self.sort.select(column);
+                sort_groups(&mut self.groups, self.sort);
             }
             Message::Unavailable => self.unavailable = true,
         }
         Task::none()
+    }
+
+    fn apply_sample(&mut self, snapshot: &SystemSnapshot) {
+        self.totals = Some(Totals::from(snapshot));
+        self.unavailable = false;
+        self.groups = group_processes(&snapshot.processes);
+        sort_groups(&mut self.groups, self.sort);
+        tracing::debug!(
+            processes = snapshot.processes.len(),
+            groups = self.groups.len(),
+            "Muestra actualizada"
+        );
+        if !self.expanded.is_empty() {
+            let live: HashSet<_> = self.groups.iter().map(|group| &group.key).collect();
+            self.expanded.retain(|key| live.contains(key));
+        }
     }
 
     pub fn subscription() -> Subscription<Message> {
@@ -113,13 +167,13 @@ impl App {
 
     pub fn view(&self) -> Element<'_, Message> {
         let content = match self.tab {
-            Tab::Processes => views::processes::view(self.snapshot.as_ref()),
+            Tab::Processes => views::processes::view(&self.groups, &self.expanded, self.sort),
             Tab::Performance => views::performance::view(),
         };
         container(
             column![
                 views::tabs::view(self.tab),
-                views::header::view(self.snapshot.as_ref(), self.unavailable),
+                views::header::view(self.totals.as_ref(), self.unavailable),
                 content
             ]
             .spacing(16),
@@ -148,9 +202,61 @@ mod tests {
         let _ = app.update(Message::Sample(sample.clone()));
         let _ = app.update(Message::Unavailable);
         assert!(app.unavailable);
-        assert_eq!(app.snapshot.as_ref(), Some(&sample));
+        assert_eq!(app.totals, Some(Totals::from(&sample)));
         let _ = app.update(Message::Sample(sample));
         assert!(!app.unavailable);
+    }
+
+    fn sample(names: &[&str]) -> Message {
+        let processes = (1..)
+            .zip(names)
+            .map(|(pid, name)| ferrotask_core::ProcessInfo {
+                pid: pid.into(),
+                name: (*name).into(),
+                exe_path: None,
+                cpu_percent: 1.0,
+                memory_bytes: 4,
+                user: None,
+            })
+            .collect();
+        Message::Sample(SystemSnapshot {
+            processes,
+            cpu_percent: 10.0,
+            memory_used: 12,
+            memory_total: 24,
+        })
+    }
+
+    #[test]
+    fn toggles_and_prunes_only_missing_groups() {
+        let mut app = App::default();
+        let a = GroupKey::Name("a".into());
+        let b = GroupKey::Name("b".into());
+        let _ = app.update(sample(&["A", "B"]));
+        assert!(app.expanded.is_empty());
+        let _ = app.update(Message::Toggle(a.clone()));
+        assert!(app.expanded.contains(&a));
+        let _ = app.update(Message::Toggle(a.clone()));
+        assert!(app.expanded.is_empty());
+        let _ = app.update(Message::Toggle(a.clone()));
+        let _ = app.update(Message::Toggle(b));
+        let _ = app.update(sample(&["C", "a"]));
+        assert_eq!(app.expanded, HashSet::from([a]));
+    }
+
+    #[test]
+    fn changes_and_preserves_sort_across_samples() {
+        use crate::sort::SortDirection;
+        let mut app = App::default();
+        assert_eq!(app.sort.column, SortColumn::Cpu);
+        assert_eq!(app.sort.direction, SortDirection::Descending);
+        let _ = app.update(sample(&["A", "B"]));
+        let _ = app.update(Message::Sort(SortColumn::Name));
+        assert_eq!(app.sort.direction, SortDirection::Ascending);
+        let _ = app.update(Message::Sort(SortColumn::Name));
+        assert_eq!(app.groups.first().unwrap().display_name, "B");
+        let _ = app.update(sample(&["B", "C"]));
+        assert_eq!(app.groups.first().unwrap().display_name, "C");
     }
 
     #[test]

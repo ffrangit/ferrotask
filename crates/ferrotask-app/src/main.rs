@@ -3,6 +3,7 @@
 mod app;
 mod format;
 mod sampling;
+mod sort;
 mod theme;
 mod views;
 

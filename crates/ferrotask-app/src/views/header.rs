@@ -1,13 +1,13 @@
+use crate::app::Totals;
 use crate::{app::Message, format};
-use ferrotask_core::SystemSnapshot;
 use iced::widget::{Space, container, progress_bar, row, text};
 use iced::{Center, Element, Fill, Theme};
 
-pub fn view(snapshot: Option<&SystemSnapshot>, unavailable: bool) -> Element<'static, Message> {
-    let mut bar = row![].align_y(Center).spacing(16);
+pub fn view(snapshot: Option<&Totals>, unavailable: bool) -> Element<'static, Message> {
+    let mut bar = row![].align_y(Center).spacing(12);
     if let Some(data) = snapshot {
         let cpu = data.cpu_percent;
-        let ram = data.memory_percent();
+        let ram = data.memory_percent;
         let memory = format!(
             "{} / {} GB",
             format::gigabytes(data.memory_used),
