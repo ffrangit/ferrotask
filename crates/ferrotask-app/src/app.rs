@@ -1,8 +1,8 @@
-use crate::{theme, views};
-use ferrotask_core::{Appearance, AppearanceProvider, WatchGuard};
+use crate::{sampling::Control, theme, views};
+use ferrotask_core::{Appearance, AppearanceProvider, SystemSnapshot, WatchGuard};
 use iced::futures::channel::mpsc;
 use iced::widget::{column, container};
-use iced::{Element, Fill, Task, Theme};
+use iced::{Element, Fill, Subscription, Task, Theme, window};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -11,16 +11,25 @@ pub enum Tab {
     Performance,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Message {
     Select(Tab),
     Appearance(Appearance),
+    Connected(Control),
+    Sample(SystemSnapshot),
+    Unavailable,
+    CheckWindow(window::Id),
+    Minimized(Option<bool>),
 }
 
 pub struct App {
     tab: Tab,
     theme: Theme,
     _watch: Option<WatchGuard>,
+    control: Option<Control>,
+    minimized: bool,
+    snapshot: Option<SystemSnapshot>,
+    unavailable: bool,
 }
 
 impl Default for App {
@@ -29,6 +38,10 @@ impl Default for App {
             tab: Tab::default(),
             theme: theme::system(Appearance::default()).1,
             _watch: None,
+            control: None,
+            minimized: false,
+            snapshot: None,
+            unavailable: false,
         }
     }
 }
@@ -58,8 +71,40 @@ impl App {
         match message {
             Message::Select(tab) => self.tab = tab,
             Message::Appearance(appearance) => self.theme = theme::system(appearance).1,
+            Message::Connected(control) => {
+                if self.minimized {
+                    control.pause(true);
+                }
+                self.control = Some(control);
+            }
+            Message::CheckWindow(id) => return window::is_minimized(id).map(Message::Minimized),
+            Message::Minimized(Some(minimized)) if minimized != self.minimized => {
+                self.minimized = minimized;
+                if let Some(control) = &self.control {
+                    control.pause(minimized);
+                }
+            }
+            Message::Minimized(_) => (),
+            Message::Sample(snapshot) => {
+                self.snapshot = Some(snapshot);
+                self.unavailable = false;
+            }
+            Message::Unavailable => self.unavailable = true,
         }
         Task::none()
+    }
+
+    pub fn subscription() -> Subscription<Message> {
+        Subscription::batch([
+            Subscription::run(crate::samples),
+            window::events().filter_map(|(id, event)| match event {
+                window::Event::Opened { .. }
+                | window::Event::Resized(_)
+                | window::Event::Focused
+                | window::Event::Unfocused => Some(Message::CheckWindow(id)),
+                _ => None,
+            }),
+        ])
     }
 
     pub fn theme(&self) -> Theme {
@@ -68,14 +113,21 @@ impl App {
 
     pub fn view(&self) -> Element<'_, Message> {
         let content = match self.tab {
-            Tab::Processes => views::processes::view(),
+            Tab::Processes => views::processes::view(self.snapshot.as_ref()),
             Tab::Performance => views::performance::view(),
         };
-        container(column![views::tabs::view(self.tab), content].spacing(16))
-            .padding([16, 24])
-            .width(Fill)
-            .height(Fill)
-            .into()
+        container(
+            column![
+                views::tabs::view(self.tab),
+                views::header::view(self.snapshot.as_ref(), self.unavailable),
+                content
+            ]
+            .spacing(16),
+        )
+        .padding([16, 24])
+        .width(Fill)
+        .height(Fill)
+        .into()
     }
 }
 
@@ -83,6 +135,23 @@ impl App {
 mod tests {
     use super::*;
     use ferrotask_core::ColorScheme;
+
+    #[test]
+    fn keeps_last_good_data_until_recovery() {
+        let mut app = App::default();
+        let sample = SystemSnapshot {
+            processes: Vec::new(),
+            cpu_percent: 20.0,
+            memory_used: 2,
+            memory_total: 4,
+        };
+        let _ = app.update(Message::Sample(sample.clone()));
+        let _ = app.update(Message::Unavailable);
+        assert!(app.unavailable);
+        assert_eq!(app.snapshot.as_ref(), Some(&sample));
+        let _ = app.update(Message::Sample(sample));
+        assert!(!app.unavailable);
+    }
 
     #[test]
     fn applies_live_appearance_and_switches_tabs() {

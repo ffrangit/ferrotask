@@ -1,12 +1,16 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod format;
+mod sampling;
 mod theme;
 mod views;
 
-use app::App;
-use ferrotask_windows::WindowsAppearanceProvider;
+use app::{App, Message};
+use ferrotask_windows::{SysinfoProvider, WindowsAppearanceProvider};
+use iced::futures::{Stream, StreamExt, stream};
 use iced::{Font, Size, window};
+use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 
 fn main() -> anyhow::Result<()> {
@@ -31,8 +35,26 @@ fn main() -> anyhow::Result<()> {
     })
     .default_font(default_font())
     .theme(App::theme)
+    .subscription(|_| App::subscription())
     .run()?;
     Ok(())
+}
+
+fn samples() -> impl Stream<Item = Message> {
+    stream::once(async {
+        let result = SysinfoProvider::new()
+            .and_then(|provider| sampling::start(Box::new(provider), Duration::from_secs(1)));
+        match result {
+            Ok((control, samples)) => stream::once(async move { Message::Connected(control) })
+                .chain(samples.map(|sample| sample.map_or(Message::Unavailable, Message::Sample)))
+                .boxed(),
+            Err(error) => {
+                tracing::warn!(%error, "No se pudo iniciar el proveedor");
+                stream::once(async { Message::Unavailable }).boxed()
+            }
+        }
+    })
+    .flatten()
 }
 
 fn default_font() -> Font {
