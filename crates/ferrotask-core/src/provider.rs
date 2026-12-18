@@ -55,6 +55,7 @@ mod tests {
             processes: vec![ProcessInfo {
                 pid: Pid::from(42),
                 name: "editor.exe".into(),
+                exe_path: Some(r"C:\Tools\editor.exe".into()),
                 cpu_percent: 5.0,
                 memory_bytes: 1024,
                 user: Some("Ana".into()),

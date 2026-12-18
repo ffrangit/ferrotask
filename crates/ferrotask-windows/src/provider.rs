@@ -1,5 +1,6 @@
 use crate::cpu::normalize_cpu_percent;
 use ferrotask_core::{Pid, ProcessInfo, ProviderError, SystemProvider, SystemSnapshot};
+use std::path::Path;
 use sysinfo::{
     MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind, Users,
 };
@@ -36,6 +37,7 @@ fn refresh(system: &mut System) {
             .without_tasks()
             .with_cpu()
             .with_memory()
+            .with_exe(UpdateKind::OnlyIfNotSet)
             .with_user(UpdateKind::OnlyIfNotSet),
     );
 }
@@ -57,6 +59,10 @@ impl SystemProvider for SysinfoProvider {
             .map(|(pid, process)| ProcessInfo {
                 pid: Pid::from(pid.as_u32()),
                 name: process.name().to_string_lossy().into_owned(),
+                exe_path: process
+                    .exe()
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .map(Path::to_path_buf),
                 cpu_percent: normalize_cpu_percent(process.cpu_usage(), self.logical_cores),
                 memory_bytes: process.memory(),
                 user: process
@@ -78,6 +84,7 @@ impl SystemProvider for SysinfoProvider {
 #[cfg(all(test, windows))]
 mod tests {
     use super::{Pid, ProviderError, SysinfoProvider, SystemProvider};
+    use ferrotask_core::{ProcessGroup, group_processes};
 
     #[test]
     fn snapshot_includes_current_process_and_valid_metrics() -> Result<(), ProviderError> {
@@ -88,11 +95,35 @@ mod tests {
         assert_ne!(snapshot.processes.len(), 0);
         assert!(snapshot.memory_total > 0);
         assert!(snapshot.memory_used <= snapshot.memory_total);
-        assert!(
-            snapshot
-                .processes
+        let current = snapshot
+            .processes
+            .iter()
+            .find(|process| process.pid == current_pid)
+            .expect("Falta el proceso de prueba");
+        let reported = current
+            .exe_path
+            .as_deref()
+            .expect("Falta la ruta del ejecutable");
+        let expected = std::env::current_exe().unwrap();
+        assert_eq!(
+            reported
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_lowercase(),
+            expected
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_lowercase()
+        );
+        let groups = group_processes(&snapshot.processes);
+        assert_eq!(
+            groups
                 .iter()
-                .any(|process| process.pid == current_pid)
+                .map(ProcessGroup::process_count)
+                .sum::<usize>(),
+            snapshot.processes.len()
         );
         assert!((0.0..=100.0).contains(&snapshot.cpu_percent));
         assert!(
